@@ -1,0 +1,42 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: argocd-repo-server
+  namespace: argocd
+spec:
+  template:
+    spec:
+      containers:
+        - name: blob-cmp
+          image: ghcr.io/meigma/blob-cmp:v1.0.0
+          command: [/var/run/argocd/argocd-cmp-server]
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 999
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          volumeMounts:
+            - name: var-files
+              mountPath: /var/run/argocd
+            - name: plugins
+              mountPath: /home/argocd/cmp-server/plugins
+            - name: blob-cmp-plugin
+              mountPath: /home/argocd/cmp-server/config/plugin.yaml
+              subPath: plugin.yaml
+            - name: blob-cmp-policy
+              mountPath: /etc/blob-cmp/policy.yaml
+              subPath: policy.yaml
+            - name: blob-cmp-tmp
+              mountPath: /tmp
+      volumes:
+        - name: blob-cmp-plugin
+          configMap:
+            name: blob-cmp-plugin
+        - name: blob-cmp-policy
+          configMap:
+            name: blob-cmp-policy
+        - name: blob-cmp-tmp
+          emptyDir: {}

@@ -1,0 +1,28 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ConfigManagementPlugin
+metadata:
+  # Base plugin name. With spec.version set, Applications reference this as "blob-cmp-v1.0"
+  name: blob-cmp
+spec:
+  # When version is set, Applications must use "<name>-<version>" (e.g., "blob-cmp-v1.0")
+  version: v1.0
+  generate:
+    command: [/blob-cmp]
+    args: [generate, --policy-file=/etc/blob-cmp/policy.yaml]
+  parameters:
+    static:
+      - name: blob-ref
+        title: Blob Reference
+        tooltip: "OCI reference to blob archive (e.g., ghcr.io/org/repo:tag)"
+        required: true
+        string: ""
+      - name: policy
+        title: Verification Policy
+        tooltip: "Inline policy YAML. If set, overrides central config."
+        required: false
+        string: ""
+      - name: patterns
+        title: File Patterns
+        tooltip: "Glob patterns for manifest files to extract"
+        required: false
+        array: ["*.yaml", "*.yml", "*.json"]

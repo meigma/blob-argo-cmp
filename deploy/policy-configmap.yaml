@@ -1,0 +1,44 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: blob-cmp-policy
+  namespace: argocd
+data:
+  policy.yaml: |
+    apiVersion: blob-cmp.meigma.io/v1alpha1
+    kind: PolicyConfig
+
+    # Set to false to enforce central policies only (reject inline policies)
+    allowInlinePolicy: true
+
+    defaults:
+      requireVerification: true
+      patterns: ["*.yaml", "*.yml", "*.json"]
+
+    policies:
+      # Default policy when no repository match
+      # Uncomment and customize as needed
+      # default:
+      #   type: sigstore
+      #   sigstore:
+      #     issuer: "https://token.actions.githubusercontent.com"
+      #     subject: "https://github.com/myorg/configs/.github/workflows/*"
+
+      # Repository-specific policies (matched by glob pattern)
+      repositories: []
+        # - match: "ghcr.io/myorg/prod-*"
+        #   policy:
+        #     type: all
+        #     policies:
+        #       - type: sigstore
+        #         sigstore:
+        #           issuer: "https://token.actions.githubusercontent.com"
+        #           subject: "https://github.com/myorg/prod-configs/.github/workflows/release.yaml@refs/heads/main"
+        #       - type: slsa
+        #         slsa:
+        #           repository: "myorg/prod-configs"
+        #           branches: ["main"]
+
+        # - match: "internal.registry.io/*"
+        #   policy:
+        #     type: none
