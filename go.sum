@@ -280,8 +280,8 @@ github.com/mattn/go-colorable v0.1.14 h1:9A9LHSqF/7dyVVX6g0U9cwm9pG3kP9gSzcuIPHP
 github.com/mattn/go-colorable v0.1.14/go.mod h1:6LmQG8QLFO4G5z1gPvYEzlUgJ2wF+stgPZH1UqBm1s8=
 github.com/mattn/go-isatty v0.0.20 h1:xfD0iDuEKnDkl03q4limB+vH+GxLEtL/jb4xVJSWWEY=
 github.com/mattn/go-isatty v0.0.20/go.mod h1:W+V8PltTTMOvKvAeJH7IuucS94S2C6jfK/D7dTCTo3Y=
-github.com/meigma/blob v1.1.0 h1:8aAN+SmGFvm5meWNND2XoCyqyrp8zFHcJVzts4SdFBA=
-github.com/meigma/blob v1.1.0/go.mod h1:/vMKwvjRGVuTzvykLUeWRZ4yHjm02mjp3HrAa7kpLOQ=
+github.com/meigma/blob v1.1.2 h1:dzgGLQh3oV96grdjGaCPO9P3fEVnS8Zd/7RoJGEluzc=
+github.com/meigma/blob v1.1.2/go.mod h1:/vMKwvjRGVuTzvykLUeWRZ4yHjm02mjp3HrAa7kpLOQ=
 github.com/meigma/blob/policy/sigstore v0.0.0-20260124071117-6221303c6a98 h1:Yt2tQYELECDU7Amva8vCRYkEOSxYPU8RsBVVuKG0sdU=
 github.com/meigma/blob/policy/sigstore v0.0.0-20260124071117-6221303c6a98/go.mod h1:FM/9shkjqplQJ/WXukbe+dOfWsHYPe519t1SU4CvBL4=
 github.com/meigma/blob/policy/slsa v0.0.0-20260124071117-6221303c6a98 h1:2zLbVE8UXKy3oWTWXKSvpGeVdvWrI/8iDHpolOX6sQQ=

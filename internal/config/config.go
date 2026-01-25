@@ -138,6 +138,10 @@ func validate(cfg *PolicyConfig) error {
 		}
 	}
 
+	if err := validateCache(cfg.Cache); err != nil {
+		return err
+	}
+
 	return nil
 }
 
