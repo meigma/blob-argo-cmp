@@ -169,6 +169,9 @@ jobs:
                   "seccompProfile": {"type": "RuntimeDefault"},
                   "capabilities": {"drop": ["ALL"]}
                 },
+                "env": [
+                  {"name": "HOME", "value": "/tmp"}
+                ],
                 "volumeMounts": [
                   {"name": "var-files", "mountPath": "/var/run/argocd"},
                   {"name": "plugins", "mountPath": "/home/argocd/cmp-server/plugins"},

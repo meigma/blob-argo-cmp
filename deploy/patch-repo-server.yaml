@@ -20,6 +20,9 @@ spec:
             capabilities:
               drop:
                 - ALL
+          env:
+            - name: HOME
+              value: /tmp
           volumeMounts:
             - name: var-files
               mountPath: /var/run/argocd
