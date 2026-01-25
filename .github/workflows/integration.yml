@@ -80,6 +80,17 @@ jobs:
             exit 1
           fi
 
+      - name: Push unsigned manifests archive (for negative test)
+        id: push-unsigned
+        uses: meigma/blob-action@812a55a9e7e430a599eec08290688f2481332415 # v1.0.0
+        with:
+          action: push
+          ref: ghcr.io/${{ github.repository }}/test-manifests-unsigned:${{ github.sha }}
+          path: ./testdata/integration/manifests
+          sign: "false"
+          annotations: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+
       # ============================================================
       # PHASE 2: Setup Kind cluster and Argo CD
       # ============================================================
@@ -345,11 +356,8 @@ jobs:
       # ============================================================
       # PHASE 3b: Negative test - verify unsigned image is rejected
       # ============================================================
-      - name: Create Application with wrong digest (should fail)
+      - name: Create Application with unsigned image (should fail verification)
         run: |
-          # Use a deliberately wrong digest to test that verification rejects it
-          WRONG_DIGEST="sha256:0000000000000000000000000000000000000000000000000000000000000000"
-
           kubectl apply -f - << EOF
           apiVersion: argoproj.io/v1alpha1
           kind: Application
@@ -369,16 +377,17 @@ jobs:
                 name: blob-cmp-v1.0
                 parameters:
                   - name: blob-ref
-                    string: "ghcr.io/${{ github.repository }}/test-manifests@${WRONG_DIGEST}"
+                    string: "ghcr.io/${{ github.repository }}/test-manifests-unsigned@${{ steps.push-unsigned.outputs.digest }}"
             syncPolicy:
               automated:
                 prune: true
                 selfHeal: true
           EOF
 
-      - name: Verify negative test fails with verification error
+      - name: Verify unsigned image fails signature verification
         run: |
           echo "Waiting for Application to show verification error..."
+          echo "Unsigned image digest: ${{ steps.push-unsigned.outputs.digest }}"
           sleep 15
 
           # Get the application status - it should have a ComparisonError
@@ -387,11 +396,11 @@ jobs:
 
           echo "Error message: $ERROR_MSG"
 
-          # Verify the error is related to verification/manifest not found
-          if echo "$ERROR_MSG" | grep -qiE "(manifest unknown|not found|verification|signature|policy)"; then
-            echo "SUCCESS: Negative test correctly rejected - verification is enforced!"
+          # Verify the error is specifically related to signature verification
+          if echo "$ERROR_MSG" | grep -qiE "(signature|verification|policy|no matching)"; then
+            echo "SUCCESS: Unsigned image correctly rejected - signature verification is enforced!"
           else
-            echo "::error::Negative test did not produce expected verification error"
+            echo "::error::Expected signature verification error but got: $ERROR_MSG"
             kubectl get application test-blob-app-negative -n argocd -o yaml
             exit 1
           fi
