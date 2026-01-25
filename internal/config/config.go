@@ -17,7 +17,7 @@ var DefaultPatterns = []string{"*.yaml", "*.yml", "*.json"}
 
 // Load reads and parses a policy configuration file.
 func Load(path string) (*PolicyConfig, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // Path is from CLI flag, not user input
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return defaultConfig(), nil
@@ -43,9 +43,10 @@ func Parse(data []byte) (*PolicyConfig, error) {
 }
 
 // ParseInlinePolicy parses an inline policy from YAML.
+// Returns nil policy (not an error) when data is empty, indicating no inline policy.
 func ParseInlinePolicy(data string) (*PolicySpec, error) {
 	if data == "" {
-		return nil, nil
+		return nil, nil //nolint:nilnil // nil policy means no inline policy specified
 	}
 
 	var spec PolicySpec
@@ -92,7 +93,7 @@ func (c *PolicyConfig) ResolvePolicy(blobRef string, inlinePolicy *PolicySpec) (
 		return nil, fmt.Errorf("%w: no matching policy for %q", ErrVerificationRequired, blobRef)
 	}
 
-	return nil, nil
+	return nil, nil //nolint:nilnil // nil policy means verification not required
 }
 
 // EffectivePatterns returns the patterns to use for manifest extraction.
@@ -138,11 +139,7 @@ func validate(cfg *PolicyConfig) error {
 		}
 	}
 
-	if err := validateCache(cfg.Cache); err != nil {
-		return err
-	}
-
-	return nil
+	return validateCache(cfg.Cache)
 }
 
 func validatePolicy(p *PolicySpec) error {

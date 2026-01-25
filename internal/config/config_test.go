@@ -170,7 +170,7 @@ apiVersion: blob-cmp.meigma.io/v1alpha1
 kind: PolicyConfig
 allowInlinePolicy: false
 `
-	err := os.WriteFile(path, []byte(content), 0644)
+	err := os.WriteFile(path, []byte(content), 0o644)
 	require.NoError(t, err)
 
 	cfg, err := Load(path)
