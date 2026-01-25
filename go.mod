@@ -3,7 +3,7 @@ module github.com/meigma/blob-argo-cmp
 go 1.25.5
 
 require (
-	github.com/meigma/blob v1.1.0
+	github.com/meigma/blob v1.1.2
 	github.com/meigma/blob/policy/sigstore v0.0.0-20260124071117-6221303c6a98
 	github.com/meigma/blob/policy/slsa v0.0.0-20260124071117-6221303c6a98
 	github.com/spf13/cobra v1.10.2

@@ -3,11 +3,12 @@ package config
 
 // PolicyConfig is the top-level configuration for the CMP.
 type PolicyConfig struct {
-	APIVersion        string      `yaml:"apiVersion"`
-	Kind              string      `yaml:"kind"`
-	AllowInlinePolicy bool        `yaml:"allowInlinePolicy"`
-	Defaults          Defaults    `yaml:"defaults"`
-	Policies          PolicyRules `yaml:"policies"`
+	APIVersion        string       `yaml:"apiVersion"`
+	Kind              string       `yaml:"kind"`
+	AllowInlinePolicy bool         `yaml:"allowInlinePolicy"`
+	Defaults          Defaults     `yaml:"defaults"`
+	Policies          PolicyRules  `yaml:"policies"`
+	Cache             *CacheConfig `yaml:"cache,omitempty"`
 }
 
 // Defaults contains default settings for all policies.
@@ -47,4 +48,16 @@ type SLSASpec struct {
 	Repository string   `yaml:"repository"`
 	Branches   []string `yaml:"branches,omitempty"`
 	Tags       []string `yaml:"tags,omitempty"`
+}
+
+// CacheConfig configures blob caching behavior.
+type CacheConfig struct {
+	// Enabled enables caching. Default: false.
+	Enabled bool `yaml:"enabled"`
+	// Directory is the base directory for all caches.
+	// Required when Enabled is true.
+	Directory string `yaml:"directory"`
+	// RefTTL is the TTL for reference cache entries.
+	// Default: 5m. Format: Go duration string (e.g., "5m", "1h").
+	RefTTL string `yaml:"refTTL,omitempty"`
 }

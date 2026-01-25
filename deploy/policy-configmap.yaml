@@ -8,6 +8,13 @@ data:
     apiVersion: blob-cmp.meigma.io/v1alpha1
     kind: PolicyConfig
 
+    # Enable caching for improved performance
+    # Caches are stored in /tmp which is an emptyDir volume
+    cache:
+      enabled: true
+      directory: /tmp/blob-cache
+      refTTL: 5m  # How long to cache tag->digest mappings
+
     # Set to false to enforce central policies only (reject inline policies)
     allowInlinePolicy: true
 

@@ -90,6 +90,15 @@ func runGenerate(cmd *cobra.Command, _ []string) error {
 	clientOpts := []blob.Option{
 		blob.WithDockerConfig(),
 	}
+
+	// Add cache options if configured
+	cacheOpts, err := cfg.CacheOptions()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(ExitConfigError)
+	}
+	clientOpts = append(clientOpts, cacheOpts...)
+
 	if verificationPolicy != nil {
 		clientOpts = append(clientOpts, blob.WithPolicy(verificationPolicy))
 	}
