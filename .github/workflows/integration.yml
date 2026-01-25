@@ -1,0 +1,324 @@
+name: Integration Test
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main, master]
+    paths:
+      - "**.go"
+      - "go.mod"
+      - "go.sum"
+      - "Dockerfile"
+      - "deploy/**"
+      - "testdata/**"
+      - ".github/workflows/integration.yml"
+  push:
+    branches: [main, master]
+    paths:
+      - "**.go"
+      - "go.mod"
+      - "go.sum"
+      - "Dockerfile"
+      - "deploy/**"
+      - "testdata/**"
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+  attestations: write
+
+jobs:
+  integration-test:
+    name: Integration Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      # ============================================================
+      # PHASE 1: Push test manifests to GHCR
+      # ============================================================
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@faadad0cce49287aee09b3a48701e75088a2c6ad # v4.0.0
+
+      - name: Login to GHCR
+        uses: docker/login-action@5e57cd118135c172c3672efd75eb46360885c0ef # v3.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push manifests archive
+        id: push
+        uses: meigma/blob-action@812a55a9e7e430a599eec08290688f2481332415 # v1.0.0
+        with:
+          action: push
+          ref: ghcr.io/${{ github.repository }}/test-manifests:${{ github.sha }}
+          path: ./testdata/integration/manifests
+          sign: "true"
+          annotations: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: Generate SLSA attestation
+        uses: actions/attest-build-provenance@46a583fd92dfbf46b772907a9740f888f4324bb9 # v3.1.0
+        with:
+          subject-name: ghcr.io/${{ github.repository }}/test-manifests
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+      - name: Verify push succeeded
+        run: |
+          echo "Manifest digest: ${{ steps.push.outputs.digest }}"
+          if [ -z "${{ steps.push.outputs.digest }}" ]; then
+            echo "::error::Push failed - no digest returned"
+            exit 1
+          fi
+
+      # ============================================================
+      # PHASE 2: Setup Kind cluster and Argo CD
+      # ============================================================
+      - name: Create Kind cluster
+        uses: helm/kind-action@92086f6be054225fa813e0a4b13787fc9088faab # v1.13.0
+        with:
+          cluster_name: integration-test
+          wait: 120s
+
+      - name: Build CMP image
+        run: docker build -t blob-cmp:test .
+
+      - name: Load CMP image into Kind
+        run: kind load docker-image blob-cmp:test --name integration-test
+
+      - name: Add Argo Helm repo
+        run: |
+          helm repo add argo https://argoproj.github.io/argo-helm
+          helm repo update
+
+      - name: Install Argo CD
+        run: |
+          helm install argocd argo/argo-cd \
+            --namespace argocd \
+            --create-namespace \
+            --wait \
+            --timeout 5m \
+            --set 'configs.params.server\.insecure=true' \
+            --set controller.resources.requests.memory=256Mi \
+            --set controller.resources.requests.cpu=100m \
+            --set server.resources.requests.memory=128Mi \
+            --set server.resources.requests.cpu=50m \
+            --set repoServer.resources.requests.memory=128Mi \
+            --set repoServer.resources.requests.cpu=50m
+
+      - name: Create CMP policy ConfigMap
+        run: |
+          kubectl apply -f - << EOF
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: blob-cmp-policy
+            namespace: argocd
+          data:
+            policy.yaml: |
+              apiVersion: blob-cmp.meigma.io/v1alpha1
+              kind: PolicyConfig
+              cache:
+                enabled: true
+                directory: /tmp/blob-cache
+                refTTL: 5m
+              allowInlinePolicy: true
+              defaults:
+                requireVerification: true
+                patterns: ["*.yaml", "*.yml"]
+              policies:
+                repositories:
+                  - match: "ghcr.io/${{ github.repository }}/*"
+                    policy:
+                      type: all
+                      policies:
+                        - type: sigstore
+                          sigstore:
+                            issuer: "https://token.actions.githubusercontent.com"
+                            subject: "https://github.com/${{ github.repository }}/.github/workflows/integration.yml@${{ github.ref }}"
+                        - type: slsa
+                          slsa:
+                            repository: "${{ github.repository }}"
+          EOF
+
+      - name: Patch repo-server with CMP sidecar
+        run: |
+          kubectl patch deployment argocd-repo-server -n argocd --type=json -p='[
+            {
+              "op": "add",
+              "path": "/spec/template/spec/containers/-",
+              "value": {
+                "name": "blob-cmp",
+                "image": "blob-cmp:test",
+                "imagePullPolicy": "Never",
+                "command": ["/var/run/argocd/argocd-cmp-server"],
+                "securityContext": {
+                  "runAsNonRoot": true,
+                  "runAsUser": 999,
+                  "allowPrivilegeEscalation": false,
+                  "readOnlyRootFilesystem": true,
+                  "seccompProfile": {"type": "RuntimeDefault"},
+                  "capabilities": {"drop": ["ALL"]}
+                },
+                "volumeMounts": [
+                  {"name": "var-files", "mountPath": "/var/run/argocd"},
+                  {"name": "plugins", "mountPath": "/home/argocd/cmp-server/plugins"},
+                  {"name": "blob-cmp-policy", "mountPath": "/etc/blob-cmp/policy.yaml", "subPath": "policy.yaml"},
+                  {"name": "blob-cmp-tmp", "mountPath": "/tmp"}
+                ]
+              }
+            },
+            {"op": "add", "path": "/spec/template/spec/volumes/-", "value": {"name": "blob-cmp-policy", "configMap": {"name": "blob-cmp-policy"}}},
+            {"op": "add", "path": "/spec/template/spec/volumes/-", "value": {"name": "blob-cmp-tmp", "emptyDir": {}}}
+          ]'
+
+      - name: Wait for repo-server rollout
+        run: kubectl rollout status deployment/argocd-repo-server -n argocd --timeout=180s
+
+      - name: Verify CMP sidecar is ready
+        run: |
+          echo "Waiting for blob-cmp container..."
+          for i in {1..30}; do
+            READY=$(kubectl get pods -n argocd -l app.kubernetes.io/name=argocd-repo-server \
+              -o jsonpath='{.items[0].status.containerStatuses[?(@.name=="blob-cmp")].ready}' 2>/dev/null || echo "false")
+            if [ "$READY" = "true" ]; then
+              echo "blob-cmp container is ready"
+              break
+            fi
+            echo "Waiting... ($i/30)"
+            sleep 2
+          done
+
+          if [ "$READY" != "true" ]; then
+            echo "::error::blob-cmp container not ready"
+            kubectl describe pods -n argocd -l app.kubernetes.io/name=argocd-repo-server
+            kubectl logs -n argocd -l app.kubernetes.io/name=argocd-repo-server -c blob-cmp --tail=50 || true
+            exit 1
+          fi
+
+      # ============================================================
+      # PHASE 3: Create and sync Argo CD Application
+      # ============================================================
+      - name: Create test namespace
+        run: kubectl create namespace test-app
+
+      - name: Create Argo CD Application
+        run: |
+          kubectl apply -f - << EOF
+          apiVersion: argoproj.io/v1alpha1
+          kind: Application
+          metadata:
+            name: test-blob-app
+            namespace: argocd
+          spec:
+            project: default
+            destination:
+              server: https://kubernetes.default.svc
+              namespace: test-app
+            source:
+              repoURL: https://github.com/${{ github.repository }}.git
+              targetRevision: ${{ github.sha }}
+              path: "."
+              plugin:
+                name: blob-cmp-v1.0
+                parameters:
+                  - name: blob-ref
+                    string: "ghcr.io/${{ github.repository }}/test-manifests@${{ steps.push.outputs.digest }}"
+            syncPolicy:
+              automated:
+                prune: true
+                selfHeal: true
+              syncOptions:
+                - CreateNamespace=true
+          EOF
+
+      - name: Wait for Application sync
+        run: |
+          echo "Waiting for Application to sync..."
+          for i in {1..60}; do
+            HEALTH=$(kubectl get application test-blob-app -n argocd \
+              -o jsonpath='{.status.health.status}' 2>/dev/null || echo "Unknown")
+            SYNC=$(kubectl get application test-blob-app -n argocd \
+              -o jsonpath='{.status.sync.status}' 2>/dev/null || echo "Unknown")
+
+            echo "Health: $HEALTH, Sync: $SYNC ($i/60)"
+
+            if [ "$HEALTH" = "Healthy" ] && [ "$SYNC" = "Synced" ]; then
+              echo "Application is healthy and synced!"
+              break
+            fi
+
+            sleep 5
+          done
+
+          if [ "$HEALTH" != "Healthy" ] || [ "$SYNC" != "Synced" ]; then
+            echo "::error::Application failed to sync"
+            kubectl get application test-blob-app -n argocd -o yaml
+            kubectl logs -n argocd -l app.kubernetes.io/name=argocd-repo-server -c blob-cmp --tail=100
+            exit 1
+          fi
+
+      - name: Verify deployed resources
+        run: |
+          echo "=== Deployment ==="
+          kubectl get deployment nginx-test -n test-app -o wide
+
+          echo "=== Service ==="
+          kubectl get service nginx-test -n test-app -o wide
+
+          echo "=== Pods ==="
+          kubectl get pods -n test-app -l app=nginx-test
+
+          # Verify deployment is ready
+          kubectl wait --for=condition=available deployment/nginx-test -n test-app --timeout=60s
+
+          echo "All resources deployed successfully!"
+
+      - name: Test nginx response
+        run: |
+          # Port-forward and test
+          kubectl port-forward svc/nginx-test -n test-app 8080:80 &
+          PF_PID=$!
+          sleep 3
+
+          RESPONSE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8080/ || echo "000")
+          kill $PF_PID 2>/dev/null || true
+
+          if [ "$RESPONSE" = "200" ]; then
+            echo "nginx responded with HTTP 200 - success!"
+          else
+            echo "::warning::nginx responded with HTTP $RESPONSE (expected 200)"
+          fi
+
+      # ============================================================
+      # PHASE 4: Debug info on failure
+      # ============================================================
+      - name: Debug info on failure
+        if: failure()
+        run: |
+          echo "=== Argo CD Application Status ==="
+          kubectl get application test-blob-app -n argocd -o yaml || true
+
+          echo "=== CMP Sidecar Logs ==="
+          kubectl logs -n argocd -l app.kubernetes.io/name=argocd-repo-server -c blob-cmp --tail=200 || true
+
+          echo "=== Repo Server Logs ==="
+          kubectl logs -n argocd -l app.kubernetes.io/name=argocd-repo-server -c argocd-repo-server --tail=100 || true
+
+          echo "=== All Pods in argocd namespace ==="
+          kubectl get pods -n argocd -o wide
+
+          echo "=== Events in argocd namespace ==="
+          kubectl get events -n argocd --sort-by='.lastTimestamp' | tail -30
+
+          echo "=== Events in test-app namespace ==="
+          kubectl get events -n test-app --sort-by='.lastTimestamp' | tail -20 || true
