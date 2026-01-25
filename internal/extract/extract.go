@@ -13,16 +13,30 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// ExtractManifests extracts and outputs Kubernetes manifests from a blob archive.
+// Manifests extracts and outputs Kubernetes manifests from a blob archive.
 // Manifests are written to w in YAML format with "---" separators.
 // Only files matching the given patterns are included.
-func ExtractManifests(archive *blob.Archive, patterns []string, w io.Writer) error {
-	// Validate patterns first to provide clear error messages
+func Manifests(archive *blob.Archive, patterns []string, w io.Writer) error {
 	if err := ValidatePatterns(patterns); err != nil {
 		return err
 	}
 
-	// Collect matching entries
+	paths := collectMatchingPaths(archive, patterns)
+	if len(paths) == 0 {
+		return errors.New("no manifest files found matching patterns")
+	}
+
+	for i, path := range paths {
+		if err := writeManifest(archive, path, w, i > 0); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// collectMatchingPaths returns sorted paths matching the patterns.
+func collectMatchingPaths(archive *blob.Archive, patterns []string) []string {
 	var paths []string
 	for entry := range archive.Entries() {
 		path := entry.Path()
@@ -30,45 +44,35 @@ func ExtractManifests(archive *blob.Archive, patterns []string, w io.Writer) err
 			paths = append(paths, path)
 		}
 	}
-
-	// Sort for deterministic output
 	sort.Strings(paths)
+	return paths
+}
 
-	if len(paths) == 0 {
-		return errors.New("no manifest files found matching patterns")
+// writeManifest reads, normalizes, and writes a single manifest.
+func writeManifest(archive *blob.Archive, path string, w io.Writer, writeSeparator bool) error {
+	content, err := archive.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read file %s: %w", path, err)
 	}
 
-	first := true
-	for _, path := range paths {
-		content, err := archive.ReadFile(path)
-		if err != nil {
-			return fmt.Errorf("read file %s: %w", path, err)
-		}
+	normalized, err := normalizeManifest(content, path)
+	if err != nil {
+		return fmt.Errorf("invalid manifest %s: %w", path, err)
+	}
 
-		// Validate and normalize the content
-		normalized, err := normalizeManifest(content, path)
-		if err != nil {
-			return fmt.Errorf("invalid manifest %s: %w", path, err)
+	if writeSeparator {
+		if _, err := io.WriteString(w, "---\n"); err != nil {
+			return fmt.Errorf("write separator: %w", err)
 		}
+	}
 
-		// Write separator (except before first document)
-		if !first {
-			if _, err := io.WriteString(w, "---\n"); err != nil {
-				return fmt.Errorf("write separator: %w", err)
-			}
-		}
-		first = false
+	if _, err := w.Write(normalized); err != nil {
+		return fmt.Errorf("write manifest %s: %w", path, err)
+	}
 
-		// Write the manifest
-		if _, err := w.Write(normalized); err != nil {
-			return fmt.Errorf("write manifest %s: %w", path, err)
-		}
-
-		// Ensure trailing newline
-		if len(normalized) > 0 && normalized[len(normalized)-1] != '\n' {
-			if _, err := io.WriteString(w, "\n"); err != nil {
-				return fmt.Errorf("write newline: %w", err)
-			}
+	if len(normalized) > 0 && normalized[len(normalized)-1] != '\n' {
+		if _, err := io.WriteString(w, "\n"); err != nil {
+			return fmt.Errorf("write newline: %w", err)
 		}
 	}
 

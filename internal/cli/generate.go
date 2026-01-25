@@ -10,9 +10,10 @@ import (
 	"syscall"
 
 	"github.com/meigma/blob"
+	"github.com/spf13/cobra"
+
 	"github.com/meigma/blob-argo-cmp/internal/config"
 	"github.com/meigma/blob-argo-cmp/internal/extract"
-	"github.com/spf13/cobra"
 )
 
 // Exit codes as specified in the plan.
@@ -42,60 +43,63 @@ func init() {
 		"Path to policy configuration file")
 }
 
-func runGenerate(cmd *cobra.Command, _ []string) error {
-	// Set up context with cancellation on signals
+func runGenerate(_ *cobra.Command, _ []string) error {
+	exitCode := runWithContext()
+	if exitCode != ExitSuccess {
+		os.Exit(exitCode)
+	}
+	return nil
+}
+
+func runWithContext() int {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
+	return doGenerate(ctx)
+}
 
-	// Parse environment parameters
+func doGenerate(ctx context.Context) int {
 	params := config.ParseParams()
 	if params.BlobRef == "" {
 		fmt.Fprintln(os.Stderr, "error: PARAM_BLOB_REF is required")
-		os.Exit(ExitConfigError)
+		return ExitConfigError
 	}
 
-	// Load central configuration
 	cfg, err := config.Load(policyFile)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: load config: %v\n", err)
-		os.Exit(ExitConfigError)
+		return ExitConfigError
 	}
 
-	// Parse inline policy if provided
 	inlinePolicy, err := config.ParseInlinePolicy(params.Policy)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		os.Exit(ExitConfigError)
+		return ExitConfigError
 	}
 
-	// Resolve which policy to use
 	policySpec, err := cfg.ResolvePolicy(params.BlobRef, inlinePolicy)
 	if err != nil {
-		exitCode := ExitConfigError
 		if errors.Is(err, config.ErrVerificationRequired) {
-			exitCode = ExitVerificationError
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			return ExitVerificationError
 		}
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		os.Exit(exitCode)
+		return ExitConfigError
 	}
 
-	// Build verification policy
 	verificationPolicy, err := config.BuildPolicy(policySpec)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: build policy: %v\n", err)
-		os.Exit(ExitConfigError)
+		return ExitConfigError
 	}
 
-	// Build client options
 	clientOpts := []blob.Option{
 		blob.WithDockerConfig(),
 	}
 
-	// Add cache options if configured
 	cacheOpts, err := cfg.CacheOptions()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		os.Exit(ExitConfigError)
+		return ExitConfigError
 	}
 	clientOpts = append(clientOpts, cacheOpts...)
 
@@ -103,31 +107,26 @@ func runGenerate(cmd *cobra.Command, _ []string) error {
 		clientOpts = append(clientOpts, blob.WithPolicy(verificationPolicy))
 	}
 
-	// Create client
 	client, err := blob.NewClient(clientOpts...)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: create client: %v\n", err)
-		os.Exit(ExitConfigError)
+		return ExitConfigError
 	}
 
-	// Pull archive (verification happens here)
 	archive, err := client.Pull(ctx, params.BlobRef)
 	if err != nil {
-		exitCode := categorizeError(err)
 		fmt.Fprintf(os.Stderr, "error: pull archive: %v\n", err)
-		os.Exit(exitCode)
+		return categorizeError(err)
 	}
 
-	// Determine patterns to use
 	patterns := cfg.EffectivePatterns(params.Patterns)
 
-	// Extract and output manifests
-	if err := extract.ExtractManifests(archive, patterns, os.Stdout); err != nil {
+	if err := extract.Manifests(archive, patterns, os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "error: extract manifests: %v\n", err)
-		os.Exit(ExitArchiveError)
+		return ExitArchiveError
 	}
 
-	return nil
+	return ExitSuccess
 }
 
 // categorizeError determines the appropriate exit code for an error.

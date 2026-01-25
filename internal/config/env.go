@@ -28,7 +28,7 @@ func ParseParams() Params {
 // parseArrayParam parses an array parameter from environment variables.
 // Array parameters are exposed as PARAM_<NAME>_0, PARAM_<NAME>_1, etc.
 func parseArrayParam(prefix string) []string {
-	var results []string
+	var results []string //nolint:prealloc // size unknown until we scan env
 	indexed := make(map[int]string)
 	maxIdx := -1
 

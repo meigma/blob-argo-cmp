@@ -31,7 +31,7 @@ type RepositoryRule struct {
 
 // PolicySpec defines a verification policy.
 type PolicySpec struct {
-	Type     string       `yaml:"type"`
+	Type     string        `yaml:"type"`
 	Sigstore *SigstoreSpec `yaml:"sigstore,omitempty"`
 	SLSA     *SLSASpec     `yaml:"slsa,omitempty"`
 	Policies []PolicySpec  `yaml:"policies,omitempty"`

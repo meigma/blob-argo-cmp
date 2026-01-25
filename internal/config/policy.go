@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/meigma/blob/policy"
@@ -10,10 +11,10 @@ import (
 )
 
 // BuildPolicy creates a registry.Policy from a PolicySpec.
-// Returns nil if the spec is nil or type is "none".
+// Returns nil policy (not an error) if the spec is nil or type is "none".
 func BuildPolicy(spec *PolicySpec) (registry.Policy, error) {
 	if spec == nil {
-		return nil, nil
+		return nil, nil //nolint:nilnil // nil policy means no verification
 	}
 
 	switch spec.Type {
@@ -26,7 +27,7 @@ func BuildPolicy(spec *PolicySpec) (registry.Policy, error) {
 	case "any":
 		return buildAnyPolicy(spec.Policies)
 	case "none":
-		return nil, nil
+		return nil, nil //nolint:nilnil // nil policy means skip verification
 	default:
 		return nil, fmt.Errorf("unknown policy type: %s", spec.Type)
 	}
@@ -34,7 +35,7 @@ func BuildPolicy(spec *PolicySpec) (registry.Policy, error) {
 
 func buildSigstorePolicy(spec *SigstoreSpec) (registry.Policy, error) {
 	if spec == nil {
-		return nil, fmt.Errorf("sigstore spec is required")
+		return nil, errors.New("sigstore spec is required")
 	}
 
 	return sigstore.NewPolicy(
@@ -44,7 +45,7 @@ func buildSigstorePolicy(spec *SigstoreSpec) (registry.Policy, error) {
 
 func buildSLSAPolicy(spec *SLSASpec) (registry.Policy, error) {
 	if spec == nil {
-		return nil, fmt.Errorf("slsa spec is required")
+		return nil, errors.New("slsa spec is required")
 	}
 
 	var opts []any
@@ -71,7 +72,7 @@ func buildAllPolicy(specs []PolicySpec) (registry.Policy, error) {
 	}
 
 	if len(policies) == 0 {
-		return nil, nil
+		return nil, nil //nolint:nilnil // empty policy list means no verification
 	}
 
 	return policy.RequireAll(policies...), nil
@@ -90,7 +91,7 @@ func buildAnyPolicy(specs []PolicySpec) (registry.Policy, error) {
 	}
 
 	if len(policies) == 0 {
-		return nil, nil
+		return nil, nil //nolint:nilnil // empty policy list means no verification
 	}
 
 	return policy.RequireAny(policies...), nil
