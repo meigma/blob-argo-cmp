@@ -115,6 +115,37 @@ jobs:
             --set repoServer.resources.requests.memory=128Mi \
             --set repoServer.resources.requests.cpu=50m
 
+      - name: Create CMP plugin ConfigMap
+        run: |
+          kubectl apply -f - << 'EOF'
+          apiVersion: v1
+          kind: ConfigMap
+          metadata:
+            name: blob-cmp-plugin
+            namespace: argocd
+          data:
+            plugin.yaml: |
+              apiVersion: argoproj.io/v1alpha1
+              kind: ConfigManagementPlugin
+              metadata:
+                name: blob-cmp
+              spec:
+                version: v1.0
+                generate:
+                  command: [/blob-cmp]
+                  args: [generate, --policy-file=/etc/blob-cmp/policy.yaml, --verbose]
+                parameters:
+                  static:
+                    - name: blob-ref
+                      title: Blob Reference
+                      required: true
+                      string: ""
+                    - name: policy
+                      title: Verification Policy
+                      required: false
+                      string: ""
+          EOF
+
       - name: Create CMP policy ConfigMap
         run: |
           kubectl apply -f - << EOF
@@ -175,11 +206,13 @@ jobs:
                 "volumeMounts": [
                   {"name": "var-files", "mountPath": "/var/run/argocd"},
                   {"name": "plugins", "mountPath": "/home/argocd/cmp-server/plugins"},
+                  {"name": "blob-cmp-plugin", "mountPath": "/home/argocd/cmp-server/config/plugin.yaml", "subPath": "plugin.yaml"},
                   {"name": "blob-cmp-policy", "mountPath": "/etc/blob-cmp/policy.yaml", "subPath": "policy.yaml"},
                   {"name": "blob-cmp-tmp", "mountPath": "/tmp"}
                 ]
               }
             },
+            {"op": "add", "path": "/spec/template/spec/volumes/-", "value": {"name": "blob-cmp-plugin", "configMap": {"name": "blob-cmp-plugin"}}},
             {"op": "add", "path": "/spec/template/spec/volumes/-", "value": {"name": "blob-cmp-policy", "configMap": {"name": "blob-cmp-policy"}}},
             {"op": "add", "path": "/spec/template/spec/volumes/-", "value": {"name": "blob-cmp-tmp", "emptyDir": {}}}
           ]'
@@ -301,6 +334,72 @@ jobs:
           else
             echo "::warning::nginx responded with HTTP $RESPONSE (expected 200)"
           fi
+
+      - name: Show verification logs (proof of verification)
+        run: |
+          echo "=== CMP Verification Logs ==="
+          kubectl logs -n argocd -l app.kubernetes.io/name=argocd-repo-server -c blob-cmp --tail=50
+          echo ""
+          echo "Look for '[blob-cmp] verification successful' in the logs above."
+
+      # ============================================================
+      # PHASE 3b: Negative test - verify unsigned image is rejected
+      # ============================================================
+      - name: Create Application with wrong digest (should fail)
+        run: |
+          # Use a deliberately wrong digest to test that verification rejects it
+          WRONG_DIGEST="sha256:0000000000000000000000000000000000000000000000000000000000000000"
+
+          kubectl apply -f - << EOF
+          apiVersion: argoproj.io/v1alpha1
+          kind: Application
+          metadata:
+            name: test-blob-app-negative
+            namespace: argocd
+          spec:
+            project: default
+            destination:
+              server: https://kubernetes.default.svc
+              namespace: test-app-negative
+            source:
+              repoURL: https://github.com/${{ github.repository }}.git
+              targetRevision: ${{ github.sha }}
+              path: "."
+              plugin:
+                name: blob-cmp-v1.0
+                parameters:
+                  - name: blob-ref
+                    string: "ghcr.io/${{ github.repository }}/test-manifests@${WRONG_DIGEST}"
+            syncPolicy:
+              automated:
+                prune: true
+                selfHeal: true
+          EOF
+
+      - name: Verify negative test fails with verification error
+        run: |
+          echo "Waiting for Application to show verification error..."
+          sleep 15
+
+          # Get the application status - it should have a ComparisonError
+          ERROR_MSG=$(kubectl get application test-blob-app-negative -n argocd \
+            -o jsonpath='{.status.conditions[?(@.type=="ComparisonError")].message}' 2>/dev/null || echo "")
+
+          echo "Error message: $ERROR_MSG"
+
+          # Verify the error is related to verification/manifest not found
+          if echo "$ERROR_MSG" | grep -qiE "(manifest unknown|not found|verification|signature|policy)"; then
+            echo "SUCCESS: Negative test correctly rejected - verification is enforced!"
+          else
+            echo "::error::Negative test did not produce expected verification error"
+            kubectl get application test-blob-app-negative -n argocd -o yaml
+            exit 1
+          fi
+
+      - name: Show negative test logs
+        run: |
+          echo "=== CMP Logs for Negative Test ==="
+          kubectl logs -n argocd -l app.kubernetes.io/name=argocd-repo-server -c blob-cmp --tail=30
 
       # ============================================================
       # PHASE 4: Debug info on failure

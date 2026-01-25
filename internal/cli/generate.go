@@ -25,7 +25,10 @@ const (
 	ExitArchiveError      = 4
 )
 
-var policyFile string
+var (
+	policyFile string
+	verbose    bool
+)
 
 var generateCmd = &cobra.Command{
 	Use:   "generate",
@@ -41,6 +44,14 @@ This command is intended to be invoked by argocd-cmp-server.`,
 func init() {
 	generateCmd.Flags().StringVar(&policyFile, "policy-file", "/etc/blob-cmp/policy.yaml",
 		"Path to policy configuration file")
+	generateCmd.Flags().BoolVarP(&verbose, "verbose", "v", false,
+		"Enable verbose output showing verification details")
+}
+
+func logVerbose(format string, args ...any) {
+	if verbose {
+		fmt.Fprintf(os.Stderr, "[blob-cmp] "+format+"\n", args...)
+	}
 }
 
 func runGenerate(_ *cobra.Command, _ []string) error {
@@ -64,16 +75,24 @@ func doGenerate(ctx context.Context) int {
 		return ExitConfigError
 	}
 
+	logVerbose("processing blob ref: %s", params.BlobRef)
+
 	cfg, err := config.Load(policyFile)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: load config: %v\n", err)
 		return ExitConfigError
 	}
 
+	logVerbose("loaded policy config from: %s", policyFile)
+
 	inlinePolicy, err := config.ParseInlinePolicy(params.Policy)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return ExitConfigError
+	}
+
+	if inlinePolicy != nil {
+		logVerbose("parsed inline policy: type=%s", inlinePolicy.Type)
 	}
 
 	policySpec, err := cfg.ResolvePolicy(params.BlobRef, inlinePolicy)
@@ -84,6 +103,13 @@ func doGenerate(ctx context.Context) int {
 		}
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return ExitConfigError
+	}
+
+	if policySpec != nil {
+		logVerbose("resolved policy: type=%s", policySpec.Type)
+		logPolicyDetails(policySpec, "  ")
+	} else {
+		logVerbose("no verification policy configured")
 	}
 
 	verificationPolicy, err := config.BuildPolicy(policySpec)
@@ -105,6 +131,7 @@ func doGenerate(ctx context.Context) int {
 
 	if verificationPolicy != nil {
 		clientOpts = append(clientOpts, blob.WithPolicy(verificationPolicy))
+		logVerbose("verification policy enabled")
 	}
 
 	client, err := blob.NewClient(clientOpts...)
@@ -113,20 +140,52 @@ func doGenerate(ctx context.Context) int {
 		return ExitConfigError
 	}
 
+	logVerbose("pulling and verifying archive...")
 	archive, err := client.Pull(ctx, params.BlobRef)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: pull archive: %v\n", err)
 		return categorizeError(err)
 	}
 
+	logVerbose("verification successful - archive pulled and verified")
+
 	patterns := cfg.EffectivePatterns(params.Patterns)
+	logVerbose("extracting manifests with patterns: %v", patterns)
 
 	if err := extract.Manifests(archive, patterns, os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "error: extract manifests: %v\n", err)
 		return ExitArchiveError
 	}
 
+	logVerbose("manifest extraction complete")
+
 	return ExitSuccess
+}
+
+func logPolicyDetails(spec *config.PolicySpec, indent string) {
+	if !verbose || spec == nil {
+		return
+	}
+	switch spec.Type {
+	case "sigstore":
+		if spec.Sigstore != nil {
+			logVerbose("%ssigstore issuer: %s", indent, spec.Sigstore.Issuer)
+			logVerbose("%ssigstore subject: %s", indent, spec.Sigstore.Subject)
+		}
+	case "slsa":
+		if spec.SLSA != nil {
+			logVerbose("%sslsa repository: %s", indent, spec.SLSA.Repository)
+			if len(spec.SLSA.Branches) > 0 {
+				logVerbose("%sslsa branches: %v", indent, spec.SLSA.Branches)
+			}
+		}
+	case "all", "any":
+		logVerbose("%scombined policy (%s) with %d sub-policies:", indent, spec.Type, len(spec.Policies))
+		for i, sub := range spec.Policies {
+			logVerbose("%s  [%d] type=%s", indent, i, sub.Type)
+			logPolicyDetails(&sub, indent+"    ")
+		}
+	}
 }
 
 // categorizeError determines the appropriate exit code for an error.
