@@ -12,23 +12,61 @@ Blob CMP integrates with the [Meigma Blob](https://github.com/meigma/blob) syste
 - **SLSA provenance**: Validate SLSA build provenance attestations
 - **Flexible policy configuration**: Per-application inline policies or centralized policy management
 - **Combined verification**: Require multiple verification types (e.g., both Sigstore AND SLSA)
+- **Caching**: Built-in caching for tag-to-digest resolution and verified archives
+
+## Pushing Manifests
+
+Use [blob-action](https://github.com/meigma/blob-action) to push Kubernetes manifests to an OCI registry with optional Sigstore signing:
+
+```yaml
+- name: Push manifests
+  id: push
+  uses: meigma/blob-action@v1
+  with:
+    action: push
+    ref: ghcr.io/${{ github.repository }}/manifests:${{ github.sha }}
+    path: ./manifests
+    sign: "true"  # Enable Sigstore keyless signing
+
+- name: Generate SLSA attestation
+  uses: actions/attest-build-provenance@v2
+  with:
+    subject-name: ghcr.io/${{ github.repository }}/manifests
+    subject-digest: ${{ steps.push.outputs.digest }}
+    push-to-registry: true
+```
+
+See the [integration test workflow](.github/workflows/integration.yml) for a complete working example.
 
 ## Installation
 
-### 1. Deploy the ConfigMaps
+### 1. Deploy the Policy ConfigMap
+
+The policy ConfigMap configures verification requirements and caching:
 
 ```bash
-kubectl apply -f deploy/configmap.yaml
 kubectl apply -f deploy/policy-configmap.yaml
 ```
 
-### 2. Patch argocd-repo-server
+Edit the ConfigMap to configure your verification policies before applying.
+
+### 2. (Optional) Deploy the Plugin ConfigMap
+
+The plugin configuration is baked into the Docker image, so this step is only needed if you want to customize the plugin parameters:
+
+```bash
+kubectl apply -f deploy/configmap.yaml
+```
+
+### 3. Patch argocd-repo-server
+
+Add the CMP sidecar container to the repo-server deployment:
 
 ```bash
 kubectl patch deployment argocd-repo-server -n argocd --patch-file deploy/patch-repo-server.yaml
 ```
 
-Or add the sidecar container manually to your argocd-repo-server deployment.
+Or use `kubectl edit` to add the sidecar container manually. See the [Argo CD CMP documentation](https://argo-cd.readthedocs.io/en/stable/operator-manual/config-management-plugins/) for details.
 
 ## Usage
 
@@ -136,6 +174,12 @@ For environments where inline policies are not desired, configure policies centr
 apiVersion: blob-cmp.meigma.io/v1alpha1
 kind: PolicyConfig
 
+# Enable caching for improved performance
+cache:
+  enabled: true
+  directory: /tmp/blob-cache
+  refTTL: 5m  # How long to cache tag->digest mappings
+
 # Set to false to reject inline policies
 allowInlinePolicy: true
 
@@ -201,6 +245,35 @@ spec:
 | 2 | Configuration error |
 | 3 | Network/registry error |
 | 4 | Invalid archive format |
+
+## Complete Example
+
+The [integration test workflow](.github/workflows/integration.yml) demonstrates a complete end-to-end setup:
+
+1. **Push manifests** to GHCR with Sigstore signing using `blob-action`
+2. **Generate SLSA attestation** using `actions/attest-build-provenance`
+3. **Deploy Argo CD** with the CMP sidecar in a Kind cluster
+4. **Create an Application** that pulls and verifies the manifests
+5. **Verify deployment** succeeds with verified manifests
+6. **Negative test** confirms unsigned images are rejected
+
+The workflow configures a policy requiring both Sigstore AND SLSA verification:
+
+```yaml
+policies:
+  repositories:
+    - match: "ghcr.io/myorg/*"
+      policy:
+        type: all
+        policies:
+          - type: sigstore
+            sigstore:
+              issuer: "https://token.actions.githubusercontent.com"
+              subject: "https://github.com/myorg/repo/.github/workflows/release.yml@refs/heads/main"
+          - type: slsa
+            slsa:
+              repository: "myorg/repo"
+```
 
 ## Building
 
